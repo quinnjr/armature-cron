@@ -1,6 +1,6 @@
 [package]
 name = "armature-cron"
-version = "0.7.0"
+version = "0.8.0"
 edition = "2024"
 rust-version = "1.100"
 autobenches = false  # Disable auto-discovery, use explicit [[bench]] only
@@ -14,7 +14,7 @@ categories = ["web-programming", "asynchronous"]
 
 [dependencies]
 # Logging
-armature-log = { version = "0.3" }
+armature-log = { version = "0.4" }
 thiserror = "2.0"
 tokio = { version = "1.53", features = ["rt", "rt-multi-thread", "macros", "sync", "time"] }
 # Only to talk to `cron`, whose `Schedule` API is chrono-typed; converted to
