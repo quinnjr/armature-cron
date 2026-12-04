@@ -1,9 +1,27 @@
 //! Cron expression parsing and evaluation.
 
 use crate::error::{CronError, CronResult};
-use chrono::{DateTime, Utc};
 use cron::Schedule;
 use std::str::FromStr;
+use time::OffsetDateTime;
+
+// The `cron` crate's `Schedule` is chrono-typed. chrono stays a private
+// implementation detail of this module: every value crossing the boundary is
+// converted here, and the public API is `time`-only.
+
+/// `OffsetDateTime` (any offset) → chrono UTC instant.
+fn to_chrono(at: OffsetDateTime) -> Option<chrono::DateTime<chrono::Utc>> {
+    chrono::DateTime::from_timestamp(at.unix_timestamp(), at.nanosecond())
+}
+
+/// chrono UTC instant → `OffsetDateTime` in UTC. `None` if `time` cannot
+/// represent it.
+fn from_chrono(at: chrono::DateTime<chrono::Utc>) -> Option<OffsetDateTime> {
+    OffsetDateTime::from_unix_timestamp(at.timestamp())
+        .ok()?
+        .replace_nanosecond(at.timestamp_subsec_nanos())
+        .ok()
+}
 
 /// Parsed cron expression.
 #[derive(Debug, Clone)]
@@ -48,13 +66,18 @@ impl CronExpression {
     }
 
     /// Get the next execution time after the given time.
-    pub fn next_after(&self, after: DateTime<Utc>) -> Option<DateTime<Utc>> {
-        self.schedule.after(&after).next()
+    ///
+    /// `after` may carry any offset; the result is always in UTC (cron fields
+    /// are evaluated in UTC). Returns `None` if the schedule has no further
+    /// occurrence.
+    pub fn next_after(&self, after: OffsetDateTime) -> Option<OffsetDateTime> {
+        let after = to_chrono(after)?;
+        self.schedule.after(&after).next().and_then(from_chrono)
     }
 
     /// Get the next execution time from now.
-    pub fn next(&self) -> Option<DateTime<Utc>> {
-        self.next_after(Utc::now())
+    pub fn next(&self) -> Option<OffsetDateTime> {
+        self.next_after(OffsetDateTime::now_utc())
     }
 
     /// Get the expression string.
@@ -67,15 +90,17 @@ impl CronExpression {
     /// This inspects `time` itself (truncated to whole seconds, since cron fires
     /// on whole-second boundaries) rather than the next upcoming fire from *now*,
     /// so it works for past, present, and future instants.
-    pub fn matches(&self, time: DateTime<Utc>) -> bool {
+    pub fn matches(&self, time: OffsetDateTime) -> bool {
         // Truncate to whole seconds; cron only fires on second boundaries.
-        let time = DateTime::from_timestamp(time.timestamp(), 0).unwrap_or(time);
+        let Some(time) = chrono::DateTime::from_timestamp(time.unix_timestamp(), 0) else {
+            return false;
+        };
+        let Some(just_before) = time.checked_sub_signed(chrono::TimeDelta::seconds(1)) else {
+            return false;
+        };
         // `after` is exclusive, so the first fire strictly after `time - 1s` is
         // `time` itself iff `time` is a scheduled fire time.
-        self.schedule
-            .after(&(time - chrono::Duration::seconds(1)))
-            .next()
-            == Some(time)
+        self.schedule.after(&just_before).next() == Some(time)
     }
 }
 
@@ -123,6 +148,7 @@ impl CronPresets {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use time::macros::datetime;
 
     #[test]
     fn test_parse_valid_expression() {
@@ -286,7 +312,7 @@ mod tests {
     fn test_matches_returns_true_for_past_firing_time() {
         // Daily at midnight. This instant is in the past yet is a valid fire.
         let expr = CronExpression::parse("0 0 0 * * *").unwrap();
-        let midnight = DateTime::from_timestamp(MIDNIGHT_2023, 0).unwrap();
+        let midnight = OffsetDateTime::from_unix_timestamp(MIDNIGHT_2023).unwrap();
         assert!(
             expr.matches(midnight),
             "a past midnight should match a daily-at-midnight schedule"
@@ -297,7 +323,7 @@ mod tests {
     fn test_matches_returns_false_for_non_firing_time() {
         let expr = CronExpression::parse("0 0 0 * * *").unwrap();
         // Noon on the same day is not a fire for a daily-midnight schedule.
-        let noon = DateTime::from_timestamp(MIDNIGHT_2023 + 43_200, 0).unwrap();
+        let noon = OffsetDateTime::from_unix_timestamp(MIDNIGHT_2023 + 43_200).unwrap();
         assert!(
             !expr.matches(noon),
             "noon should not match a midnight schedule"
@@ -308,14 +334,45 @@ mod tests {
     fn test_matches_truncates_subsecond() {
         let expr = CronExpression::parse("0 0 0 * * *").unwrap();
         // Half a second past midnight still counts as the midnight fire.
-        let midnight_plus = DateTime::from_timestamp(MIDNIGHT_2023, 500_000_000).unwrap();
+        let midnight_plus = OffsetDateTime::from_unix_timestamp_nanos(
+            MIDNIGHT_2023 as i128 * 1_000_000_000 + 500_000_000,
+        )
+        .unwrap();
         assert!(expr.matches(midnight_plus));
     }
 
     #[test]
     fn test_matches_every_second_matches_any_whole_second() {
         let expr = CronExpression::parse("* * * * * *").unwrap();
-        let t = DateTime::from_timestamp(MIDNIGHT_2023 + 17, 0).unwrap();
+        let t = OffsetDateTime::from_unix_timestamp(MIDNIGHT_2023 + 17).unwrap();
         assert!(expr.matches(t));
+    }
+
+    #[test]
+    fn test_next_after_is_utc_and_honours_input_offset() {
+        // 01:30 at +02:00 is 23:30 UTC the previous day; the next daily-midnight
+        // fire is therefore 00:00 UTC on the input's local date.
+        let expr = CronExpression::parse("0 0 0 * * *").unwrap();
+        let next = expr.next_after(datetime!(2023-01-02 01:30 +02:00)).unwrap();
+        assert_eq!(next, datetime!(2023-01-02 00:00 UTC));
+        assert_eq!(next.offset(), time::UtcOffset::UTC);
+    }
+
+    #[test]
+    fn test_next_after_preserves_subsecond_input() {
+        // `after` is exclusive and sub-second precision must survive the
+        // conversion: 00:00:00.5 is past the 00:00:00 fire.
+        let expr = CronExpression::parse("* * * * * *").unwrap();
+        let next = expr
+            .next_after(datetime!(2023-01-01 00:00:00.5 UTC))
+            .unwrap();
+        assert_eq!(next, datetime!(2023-01-01 00:00:01 UTC));
+    }
+
+    #[test]
+    fn test_matches_with_non_utc_offset() {
+        let expr = CronExpression::parse("0 0 0 * * *").unwrap();
+        assert!(expr.matches(datetime!(2023-01-01 02:00 +02:00)));
+        assert!(!expr.matches(datetime!(2023-01-01 00:00 +02:00)));
     }
 }

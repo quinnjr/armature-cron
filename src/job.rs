@@ -2,10 +2,10 @@
 
 use crate::error::CronResult;
 use crate::expression::CronExpression;
-use chrono::{DateTime, Utc};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
+use time::OffsetDateTime;
 
 /// Job execution function type.
 pub type JobFn =
@@ -18,10 +18,10 @@ pub struct JobContext {
     pub name: String,
 
     /// Scheduled execution time
-    pub scheduled_time: DateTime<Utc>,
+    pub scheduled_time: OffsetDateTime,
 
     /// Actual execution time
-    pub execution_time: DateTime<Utc>,
+    pub execution_time: OffsetDateTime,
 
     /// Execution count (0-based)
     pub execution_count: u64,
@@ -29,17 +29,19 @@ pub struct JobContext {
 
 impl JobContext {
     /// Create a new job context.
-    pub fn new(name: String, scheduled_time: DateTime<Utc>, execution_count: u64) -> Self {
+    pub fn new(name: String, scheduled_time: OffsetDateTime, execution_count: u64) -> Self {
         Self {
             name,
             scheduled_time,
-            execution_time: Utc::now(),
+            execution_time: OffsetDateTime::now_utc(),
             execution_count,
         }
     }
 
     /// Get the delay between scheduled and actual execution time.
-    pub fn delay(&self) -> chrono::Duration {
+    ///
+    /// Signed: negative if the job ran before its scheduled time.
+    pub fn delay(&self) -> time::Duration {
         self.execution_time - self.scheduled_time
     }
 }
@@ -75,10 +77,10 @@ pub struct Job {
     pub status: JobStatus,
 
     /// Next execution time
-    pub next_run: Option<DateTime<Utc>>,
+    pub next_run: Option<OffsetDateTime>,
 
     /// Last execution time
-    pub last_run: Option<DateTime<Utc>>,
+    pub last_run: Option<OffsetDateTime>,
 
     /// Total execution count
     pub execution_count: u64,
@@ -134,7 +136,7 @@ impl Job {
         }
 
         if let Some(next_run) = self.next_run {
-            Utc::now() >= next_run
+            OffsetDateTime::now_utc() >= next_run
         } else {
             false
         }
@@ -152,7 +154,7 @@ impl Job {
 
         self.status = JobStatus::Running;
 
-        let scheduled = self.next_run.unwrap_or_else(Utc::now);
+        let scheduled = self.next_run.unwrap_or_else(OffsetDateTime::now_utc);
 
         // Advance the schedule at dispatch, not on completion. Advancing on
         // completion leaves a now-past `next_run` in place for the whole
@@ -165,7 +167,7 @@ impl Job {
 
         let result = (self.function)(context).await;
 
-        self.last_run = Some(Utc::now());
+        self.last_run = Some(OffsetDateTime::now_utc());
         self.execution_count += 1;
 
         match result {
@@ -225,7 +227,7 @@ mod tests {
         let expr = CronExpression::parse("0 * * * * *").unwrap();
         let mut job = Job::new("test", expr, |_ctx| async { Ok(()) });
 
-        job.next_run = Some(Utc::now()); // Force it to run now
+        job.next_run = Some(OffsetDateTime::now_utc()); // Force it to run now
 
         let result = job.execute().await;
         assert!(result.is_ok());
@@ -240,7 +242,7 @@ mod tests {
             Err(crate::CronError::ExecutionFailed("test error".to_string()))
         });
 
-        job.next_run = Some(Utc::now());
+        job.next_run = Some(OffsetDateTime::now_utc());
 
         let result = job.execute().await;
         assert!(result.is_err());
@@ -404,14 +406,14 @@ mod tests {
             Ok(())
         });
 
-        let scheduled = Utc::now();
+        let scheduled = OffsetDateTime::now_utc();
         job.next_run = Some(scheduled);
 
         job.execute().await.unwrap();
 
         let next_run = job.next_run.expect("next_run must be set");
         assert!(
-            next_run <= scheduled + chrono::Duration::seconds(1),
+            next_run <= scheduled + time::Duration::seconds(1),
             "next_run {next_run} was computed from the completion instant, not the scheduled instant {scheduled}"
         );
     }

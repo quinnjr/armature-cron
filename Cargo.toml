@@ -1,8 +1,8 @@
 [package]
 name = "armature-cron"
-version = "0.7.0"
+version = "0.8.0"
 edition = "2024"
-rust-version = "1.94.1"
+rust-version = "1.100"
 autobenches = false  # Disable auto-discovery, use explicit [[bench]] only
 authors = ["Joseph Quinn <quinn.josephr@proton.me>"]
 license = "Apache-2.0"
@@ -14,20 +14,18 @@ categories = ["web-programming", "asynchronous"]
 
 [dependencies]
 # Logging
-armature-log = { version = "0.3" }
-
-# Core dependencies
-async-trait = "0.1"
+armature-log = { version = "0.4" }
 thiserror = "2.0"
 tokio = { version = "1.53", features = ["rt", "rt-multi-thread", "macros", "sync", "time"] }
-chrono = "0.4"
+# Only to talk to `cron`, whose `Schedule` API is chrono-typed; converted to
+# `time` at that boundary (src/expression.rs) and never exposed publicly.
+chrono = { version = "0.4", default-features = false }
+time = { version = "0.3.47" }
 cron = "0.17"
-
-# DI integration
-armature-core = { version = "0.12" }
 
 [dev-dependencies]
 criterion = { version = "0.8", features = ["html_reports"] }
+time = { version = "0.3.47", features = ["macros"] }
 cargo-husky = { version = "1.5", default-features = false, features = ["user-hooks"] }
 tokio = { version = "1.53", features = ["rt-multi-thread", "macros", "sync", "time", "net", "io-util", "fs", "test-util"] }
 

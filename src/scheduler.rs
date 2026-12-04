@@ -4,11 +4,11 @@ use crate::error::{CronError, CronResult};
 use crate::expression::CronExpression;
 use crate::job::{Job, JobContext, JobFn, JobStatus};
 use armature_log::{debug, error, info, warn};
-use chrono::Utc;
 use std::collections::HashMap;
 use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
+use time::OffsetDateTime;
 use tokio::sync::{RwLock, Semaphore};
 use tokio::task::JoinHandle;
 
@@ -186,7 +186,7 @@ impl CronScheduler {
             // advance any already-past fire time to the next future occurrence so
             // it is skipped instead of firing immediately.
             if !run_missed_jobs {
-                let now = Utc::now();
+                let now = OffsetDateTime::now_utc();
                 let mut jobs = jobs.write().await;
                 for job in jobs.values_mut() {
                     if let Some(next_run) = job.next_run
@@ -213,7 +213,7 @@ impl CronScheduler {
                             continue;
                         }
                         job.status = JobStatus::Running;
-                        let scheduled = job.next_run.unwrap_or_else(Utc::now);
+                        let scheduled = job.next_run.unwrap_or_else(OffsetDateTime::now_utc);
                         // Advance the schedule here, in the same write-lock
                         // section that flips the job to `Running`. Advancing on
                         // completion instead would leave a past-due `next_run`
@@ -282,7 +282,7 @@ impl CronScheduler {
                         {
                             let mut jobs = jobs_clone.write().await;
                             if let Some(job) = jobs.get_mut(&name) {
-                                job.last_run = Some(Utc::now());
+                                job.last_run = Some(OffsetDateTime::now_utc());
                                 job.execution_count += 1;
                                 // `next_run` was already advanced at dispatch;
                                 // re-advancing here would skip an occurrence.
@@ -363,8 +363,8 @@ pub struct JobStats {
     pub name: String,
     pub enabled: bool,
     pub execution_count: u64,
-    pub last_run: Option<chrono::DateTime<chrono::Utc>>,
-    pub next_run: Option<chrono::DateTime<chrono::Utc>>,
+    pub last_run: Option<OffsetDateTime>,
+    pub next_run: Option<OffsetDateTime>,
     pub status: crate::job::JobStatus,
 }
 
@@ -615,7 +615,7 @@ mod tests {
         // and checking sooner after `start()` keeps a wide buffer in both
         // directions without weakening what the assertion proves.
         loop {
-            if Utc::now().timestamp_subsec_millis() < 20 {
+            if OffsetDateTime::now_utc().millisecond() < 20 {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(2)).await;
