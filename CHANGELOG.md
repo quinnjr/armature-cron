@@ -11,6 +11,25 @@ Earlier changes are recorded in the workspace [`CHANGELOG.md`](../CHANGELOG.md).
 
 ### Changed
 
+- **Breaking:** replaced `chrono` with `time` 0.3 in the public API (`chrono`
+  is unmaintained, RUSTSEC-2026-0543). Changed public API:
+  - `CronExpression::next_after(DateTime<Utc>) -> Option<DateTime<Utc>>` →
+    `CronExpression::next_after(time::OffsetDateTime) -> Option<time::OffsetDateTime>`
+    (input may carry any offset; the result is UTC).
+  - `CronExpression::next() -> Option<DateTime<Utc>>` → `-> Option<OffsetDateTime>`.
+  - `CronExpression::matches(DateTime<Utc>)` → `CronExpression::matches(OffsetDateTime)`.
+  - `JobContext::scheduled_time`, `JobContext::execution_time`: `DateTime<Utc>` → `OffsetDateTime`.
+  - `JobContext::new(String, DateTime<Utc>, u64)` → `JobContext::new(String, OffsetDateTime, u64)`.
+  - `JobContext::delay() -> chrono::Duration` → `JobContext::delay() -> time::Duration` (still signed).
+  - `Job::next_run`, `Job::last_run`, `JobStats::next_run`, `JobStats::last_run`:
+    `Option<DateTime<Utc>>` → `Option<OffsetDateTime>`.
+
+  Cron expression syntax and schedule semantics are unchanged (still parsed
+  by the `cron` crate, evaluated in UTC). No type here is serialised, so there
+  is no wire format to migrate. To migrate, add a `time` dependency and use
+  `OffsetDateTime::now_utc()` where you used `Utc::now()`. `chrono` remains a
+  private dependency only because `cron`'s `Schedule` API is chrono-typed; it
+  is converted at that boundary and never appears in this crate's API.
 - Raised the MSRV to Rust 1.100 (`rust-version = "1.100"`); the CI MSRV job now checks on 1.100.0.
 
 ### Removed
