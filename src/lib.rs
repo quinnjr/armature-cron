@@ -16,7 +16,7 @@
 //! let expr = CronExpression::parse("0 0 * * * *").unwrap();
 //!
 //! // Get next execution time
-//! let now = chrono::Utc::now();
+//! let now = time::OffsetDateTime::now_utc();
 //! let next = expr.next_after(now);
 //!
 //! assert!(next.is_some());
@@ -34,7 +34,7 @@
 //! let daily = CronExpression::parse(CronPresets::DAILY).unwrap();
 //!
 //! // Verify they parse correctly
-//! let now = chrono::Utc::now();
+//! let now = time::OffsetDateTime::now_utc();
 //! assert!(every_minute.next_after(now).unwrap() > now);
 //! assert!(every_hour.next_after(now).unwrap() > now);
 //! assert!(daily.next_after(now).unwrap() > now);
